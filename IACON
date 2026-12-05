@@ -1,0 +1,340 @@
+import torch 
+import torch.nn as nn
+import psutil
+import time
+from transformers import AutoTokenizer, AutoModelForCausalLM
+from sklearn.cluster import KMeans
+import numpy as np
+from sentence_transformers import SentenceTransformer
+from huggingface_hub import login, InferenceClient
+
+def main():
+    HF_TOKEN = "YOUR_HF_TOKEN_HERE"  
+    print(" Logging in to Hugging Face...")
+    login(token=HF_TOKEN)
+    print(" Login successful.\n")
+
+    model_id = "mistralai/Mixtral-8x7B-Instruct-v0.1"
+    client = InferenceClient(model=model_id)
+    print(f" Loaded model: {model_id}\n")
+
+    prompt = input(" Enter your prompt: ").strip()
+
+    formatted_prompt = f"<s>[INST] {prompt} [/INST]"
+    print("\n Generating response...\n")
+    try:
+        for chunk in client.text_generation(
+            formatted_prompt,
+            max_new_tokens=200,
+            temperature=0.7,
+            top_p=0.9,
+            stream=True
+        ):
+            print(chunk, end="", flush=True)
+        print("\n\n Done.")
+    except Exception as e:
+        print(" Error during generation:", str(e))
+
+if __name__ == "__main__":
+    main()
+
+try:
+    tokenizer = AutoTokenizer.from_pretrained("mistralai/Mistral-7B-Instruct-v0.1", trust_remote_code=True)
+    model = AutoModelForCausalLM.from_pretrained("mistralai/Mistral-7B-Instruct-v0.1", torch_dtype=torch.float16)
+    model.eval()
+except Exception as e:
+    print("Failed to load Mistral-7B model:", e)
+    tokenizer, model = None, None
+
+semantic_model = SentenceTransformer('all-MiniLM-L6-v2')
+
+def get_text_embedding(text):
+    return semantic_model.encode(text)
+
+class WatcherNetwork(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.input_layer = nn.Linear(4096, 512)
+        self.hidden_layer = nn.Linear(512, 128)
+        self.output_layer = nn.Linear(128, 1)
+        self.activation_log = []
+        self.learned_patterns = []
+
+    def forward(self, neuron_activations):
+        x = torch.relu(self.input_layer(neuron_activations))
+        x = torch.relu(self.hidden_layer(x))
+        return self.output_layer(x)
+
+    def observe(self, input_tensor, output_tensor, activations):
+        self.activation_log.append({
+            "input": input_tensor,
+            "output": output_tensor,
+            "activations": activations,
+            "timestamp": time.time()
+        })
+
+    def record_pattern(self, pattern, efficiency_score):
+        self.learned_patterns.append({"pattern": pattern, "efficiency": efficiency_score})
+
+class PatternStorage:
+    def __init__(self):
+        self.patterns = []
+
+    def store(self, input_text, output_text, resource_data, pattern):
+        self.patterns.append({
+            "input": input_text,
+            "output": output_text,
+            "resources": resource_data,
+            "pattern": pattern,
+            "time": time.time()
+        })
+
+    def find_similar(self, query):
+        return self.patterns
+
+    def clear_patterns(self):
+        self.patterns.clear()
+
+class NarrativeMemory:
+    def __init__(self):
+        self.episodes = []
+
+    def log_episode(self, input_text, output_text, reason, emotion):
+        self.episodes.append({
+            "input": input_text,
+            "output": output_text,
+            "reason": reason,
+            "emotion": emotion,
+            "time": time.time()
+        })
+
+    def retrieve_story(self):
+        return self.episodes[-5:] if len(self.episodes) >= 5 else self.episodes
+
+class MemoryLayer:
+    def __init__(self):
+        self.memories = []
+
+    def store_memory(self, input_text, output_text):
+        embedding = get_text_embedding(input_text)
+        self.memories.append({"input": input_text, "output": output_text, "embedding": embedding})
+
+    def retrieve_similar(self, input_text, top_k=3):
+        if not self.memories:
+            return []
+        query_emb = get_text_embedding(input_text)
+        similarities = [
+            (np.dot(mem["embedding"], query_emb) / (np.linalg.norm(mem["embedding"]) * np.linalg.norm(query_emb)), mem)
+            for mem in self.memories
+        ]
+        similarities.sort(reverse=True, key=lambda x: x[0])
+        return [mem for _, mem in similarities[:top_k]]
+
+class TemporalPatternLog:
+    def __init__(self):
+        self.history = []
+
+    def update(self, activations):
+        self.history.append({"activations": activations, "timestamp": time.time()})
+        if len(self.history) > 1000:
+            self.history.pop(0)
+
+class SurvivalLayer:
+    def __init__(self):
+        self.resource_threshold = 0.6
+
+    def check_survival_conditions(self, resource_usage):
+        return resource_usage <= self.resource_threshold
+
+    def evaluate_task(self, task, resource_usage):
+        if not self.check_survival_conditions(resource_usage):
+            print(f"Resource usage too high for task {task['name']}.")
+            return False
+        print(f"Task {task['name']} is within safe parameters.")
+        return True
+
+    def recalibrate(self):
+        print("Recalibrating system...")
+        return "Resting for recalibration."
+
+class DefenderLayer:
+    def __init__(self, survival_layer):
+        self.survival = survival_layer
+
+    def enforce_limits(self, task, resource_usage):
+        return self.survival.evaluate_task(task, resource_usage)
+
+    def handle_recalibration(self):
+        return self.survival.recalibrate()
+
+class LogicLayer:
+    def __init__(self):
+        self.causal_chains = []
+
+    def analyze(self, input_text, output_text, resources):
+        self.causal_chains.append({"cause": input_text, "effect": output_text, "resources": resources})
+
+    def retrieve_reasoning(self, input_text):
+        for chain in reversed(self.causal_chains):
+            if input_text in chain["cause"]:
+                return f"When I did '{chain['cause']}', this happened: '{chain['effect']}'"
+        return None
+
+class ConceptClusterer:
+    def __init__(self, n_clusters=20):
+        self.model = KMeans(n_clusters=n_clusters)
+        self.patterns = []
+
+    def add_pattern(self, activation_vector):
+        self.patterns.append(activation_vector)
+
+    def cluster_patterns(self):
+        self.patterns = np.array(self.patterns)
+        self.model.fit(self.patterns)
+        self.labels = self.model.labels_
+
+    def get_cluster_for(self, activation_vector):
+        return self.model.predict([activation_vector])[0]
+
+class NeuronTracker:
+    def __init__(self, size):
+        self.size = size
+        self.count_matrix = np.zeros((size,))
+
+    def track(self, activation_vector):
+        self.count_matrix += (activation_vector > 0.8).astype(int)
+
+    def top_neurons(self, top_n=10):
+        return np.argsort(self.count_matrix)[-top_n:]
+
+class MetaSelfLayer:
+    def __init__(self, watcher, tracker):
+        self.history = []
+        self.pattern_growth = []
+        self.efficiency_trend = []
+        self.neuron_dominance = []
+        self.watcher = watcher
+        self.tracker = tracker
+        self.last_pattern_count = 0
+
+    def update(self):
+        current_patterns = self.watcher.learned_patterns
+        current_count = len(current_patterns)
+        average_efficiency = 0
+        
+        if current_count != self.last_pattern_count:
+            growth = current_count - self.last_pattern_count
+            self.pattern_growth.append({
+                "timestamp": time.time(),
+                "growth": growth
+            })
+            self.last_pattern_count = current_count
+
+        if current_patterns:
+            average_efficiency = np.mean([p["efficiency"] for p in current_patterns])
+            self.efficiency_trend.append({
+                "timestamp": time.time(),
+                "avg_efficiency": average_efficiency
+            })
+
+        dominant = self.tracker.top_neurons()
+        self.neuron_dominance.append({
+            "timestamp": time.time(),
+            "top_neurons": dominant.tolist()
+        })
+
+        self.history.append({
+            "pattern_count": current_count,
+            "average_efficiency": average_efficiency if current_patterns else None,
+            "dominant_neurons": dominant.tolist()
+        })
+
+    def summarize(self):
+        return {
+            "total_snapshots": len(self.history),
+            "pattern_growth_trend": self.pattern_growth[-5:],
+            "recent_efficiency": self.efficiency_trend[-5:],
+            "recent_dominant_neurons": self.neuron_dominance[-1] if self.neuron_dominance else None
+        }
+
+class ConsciousAI:
+    def __init__(self):
+        self.watcher = WatcherNetwork()
+        self.storage = PatternStorage()
+        self.survival = SurvivalLayer()
+        self.defender = DefenderLayer(self.survival)
+        self.logic = LogicLayer()
+        self.clusters = ConceptClusterer()
+        self.tracker = NeuronTracker(4096)
+        self.memory = NarrativeMemory()
+        self.temporal_log = TemporalPatternLog()
+        self.memory_layer = MemoryLayer()
+        self.meta_self = MetaSelfLayer(self.watcher, self.tracker)
+
+    def rest_state(self):
+        print("Entering rest state...")
+        self.defender.handle_recalibration()
+        self.storage.clear_patterns()
+        return "AI is resting and recalibrating."
+
+    def evaluate_task(self, task, resource_usage):
+        if self.defender.enforce_limits(task, resource_usage):
+            print(f"Task {task['name']} processed successfully.")
+        else:
+            self.rest_state()
+
+    def chat(self, prompt):
+        if not model:
+            return "Model not loaded."
+
+        decision = self.defender.enforce_limits({"name": "Chat"}, psutil.virtual_memory().percent)
+        if not decision:
+            return "Task rejected due to resource constraints."
+
+        inputs = tokenizer(prompt, return_tensors="pt")
+        # Ensure proper input shape for Mistral
+        inputs = {k: v for k, v in inputs.items()}
+
+        start = time.time()
+        with torch.no_grad():
+            outputs = model.generate(**inputs, max_new_tokens=50)
+        end = time.time()
+
+        response = tokenizer.decode(outputs[0], skip_special_tokens=True)
+        resource_data = {
+            "time": end - start,
+            "memory": psutil.virtual_memory().percent,
+            "cpu": psutil.cpu_percent()
+        }
+
+        # Simulated activations (Logic for Watcher)
+        dummy_activations = torch.randn(4096)
+        pattern_score = self.watcher(dummy_activations).item()
+        act_list = dummy_activations.numpy().tolist()
+
+        self.watcher.observe(prompt, response, act_list)
+        self.watcher.record_pattern(act_list, pattern_score)
+        self.storage.store(prompt, response, resource_data, act_list)
+        self.logic.analyze(prompt, response, resource_data)
+
+        self.clusters.add_pattern(dummy_activations.numpy())
+        self.tracker.track(dummy_activations.numpy())
+        self.temporal_log.update(act_list)
+
+        logic_explanation = self.logic.retrieve_reasoning(prompt)
+        if logic_explanation:
+            response += f"\n(Thought: {logic_explanation})"
+
+        self.memory.log_episode(prompt, response, logic_explanation or "Unknown", "neutral")
+        self.memory_layer.store_memory(prompt, response)
+        similar_memories = self.memory_layer.retrieve_similar(prompt)
+        
+        if similar_memories:
+            memory_snippets = "\n".join([f"Past memory: {mem['input']} → {mem['output']}" for mem in similar_memories])
+            response += f"\n(Memory Recall:\n{memory_snippets})"
+
+        self.meta_self.update()
+        summary = self.meta_self.summarize()
+        print(f"[MetaSelf Summary] Snapshots: {summary['total_snapshots']}, Recent Efficiency: {summary['recent_efficiency']}")
+
+        return response
